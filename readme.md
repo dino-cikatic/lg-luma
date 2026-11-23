@@ -32,6 +32,8 @@ https://github.com/user-attachments/assets/cae57643-f6b4-47b5-ad7d-0483b32eeb2d
 
 - Keep your favorite apps up front, with a customizable app drawer and recent app switching.
 - Personalize Home with movable greeting, weather, stock and crypto widgets.
+- Optional PlxNative rows: Continue watching and Recently added from your Plex server, opened in
+  [PlxNative](https://github.com/GLinnik21/plx-native). Nothing is loaded until a row is on Home.
 - Use your own photos as backgrounds, with automatic rotation.
 - Give TV inputs custom names and icons.
 - Create automation shortcuts, set up from your phone or computer.
@@ -39,6 +41,11 @@ https://github.com/user-attachments/assets/cae57643-f6b4-47b5-ad7d-0483b32eeb2d
 - Update Luma directly from Settings.
 
 Available in 17 interface languages.
+
+Add **Continue watching** or **Recently added** in **Settings → Widgets → Add widget**, then choose
+**Configure** to sign in with a plex.tv/link code and pick a server. Press Up from favorites to
+reach a row; OK plays the item or opens its page in PlxNative, as set in **OK opens**. PlxNative
+must be installed. Behavior on TV hardware still needs verification.
 
 ## Compatibility
 
