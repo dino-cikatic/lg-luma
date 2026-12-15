@@ -453,3 +453,188 @@ test('ordinary settings retain their existing route', async () => {
   await context.queue;
   assert.equal(calls[0].route, 'api/settings');
 });
+
+function plexHarness(plex, widgets = []) {
+  const calls = [];
+  const node = () => ({
+    children: [],
+    listeners: {},
+    attributes: {},
+    append(...children) {
+      this.children.push(...children);
+    },
+    setAttribute(name, value) {
+      this.attributes[name] = value;
+    },
+    addEventListener(name, callback) {
+      this.listeners[name] = callback;
+    },
+  });
+  const context = vm.createContext({
+    document: { createElement: node },
+    PairingNeeded: class extends Error {},
+    state: {
+      labels: {
+        widgetSize: 'Size',
+        weather: 'Weather',
+        continueWatching: 'Continue watching',
+        recentlyAdded: 'Recently added',
+        plexSignedIn: 'Signed in',
+        plexSignedInAs: 'Signed in as {name}',
+        plexSignInExpired: 'Plex sign-in expired',
+        plexSignInOnTv: 'Sign in to Plex or sign out on the TV',
+        plexServer: 'Server',
+        plexShared: 'Shared with you',
+        plexConnecting: 'Connecting…',
+        plexNoServers: 'No servers',
+        plexServersFailed: 'Could not load servers',
+        plexLoadingServers: 'Loading servers…',
+        plexOkAction: 'OK opens',
+        plexActionPlayHelp: 'Resumes',
+        plexActionOpenHelp: 'Shows the page',
+        plexInfoApp: 'Items open in {app}',
+        notSet: 'Not set',
+        retry: 'Try again',
+      },
+      choices: {
+        plex_wide: [
+          { value: false, label: '3 × 2' },
+          { value: true, label: '6 × 2' },
+        ],
+        plex_action: [
+          { value: 'play', label: 'Playback' },
+          { value: 'open', label: 'Details' },
+        ],
+      },
+      plexApp: 'PlxNative',
+      plex,
+      widgets,
+    },
+    strings: {},
+    queue: Promise.resolve(),
+    message() {},
+    apply(result) {
+      context.state = { ...context.state, ...result };
+    },
+    startPairing() {},
+    call: async (route, change) => {
+      calls.push({ route, change });
+      return {};
+    },
+  });
+  vm.runInContext(
+    between('function create(', 'function pickerRow(') +
+      between('// The same switch and choice rows', "// The TV's gradient row") +
+      between('function widgetKey(', 'function fits(') +
+      between('function group(', '// Build only the current tab.'),
+    context,
+  );
+  return { context, calls };
+}
+
+// Values made inside the page's context have that context's prototypes.
+const plain = (value) => JSON.parse(JSON.stringify(value));
+
+const nodes = (items) => {
+  const all = [];
+  const visit = (item) => {
+    all.push(item);
+    for (const child of item.children ?? []) visit(child);
+  };
+  [items].flat().forEach(visit);
+  return all;
+};
+
+const signedIn = {
+  signed_in: true,
+  expired: false,
+  name: 'owner',
+  server: { id: 'a1', name: 'Living room', owned: true },
+  servers: {
+    state: 'loaded',
+    list: [
+      { id: 'a1', name: 'Living room', owned: true },
+      { id: 'b2', name: 'Friend', owned: false },
+    ],
+  },
+  connecting: null,
+  action: 'play',
+};
+
+test('PlxNative rows carry their own names and a size like the TV widget popup', async () => {
+  const widgets = [
+    { widget: 'continue_watching', number: 1, present: true, plex: { wide: false } },
+    { widget: 'recently_added', number: 1, present: false, plex: { wide: false } },
+  ];
+  const { context, calls } = plexHarness(null, widgets);
+  context.entries = widgets;
+  assert.deepEqual(plain(vm.runInContext('entries.map(widgetName)', context)), [
+    'Continue watching',
+    'Recently added',
+  ]);
+  // Only a row on Home gets a card; the absent one is offered by the grid's Add buttons.
+  const cards = vm.runInContext('widgetCards()', context);
+  assert.equal(cards.length, 1);
+  assert.equal(cards[0].children[0].textContent, 'Continue watching');
+  const select = nodes(cards).find((item) => item.name === 'size-"continue_watching"');
+  select.value = 'true';
+  select.listeners.change();
+  await context.queue;
+  assert.deepEqual(plain(calls), [
+    {
+      route: 'api/widgets',
+      change: { action: 'plex_size', widget: 'continue_watching', wide: true },
+    },
+  ]);
+});
+
+test('PlxNative settings keep signing in and out on the TV', async () => {
+  const { context, calls } = plexHarness(signedIn);
+  const section = vm.runInContext('plexSection()', context);
+  assert.equal(section.length, 1);
+  const all = nodes(section);
+  const texts = all.map((item) => item.textContent).filter(Boolean);
+  assert.ok(texts.includes('Signed in as owner'));
+  assert.ok(texts.includes('Sign in to Plex or sign out on the TV'));
+  // No action can start a sign-in, show a link code or sign the account out.
+  assert.equal(all.filter((item) => item.type === 'button').length, 0);
+  assert.doesNotMatch(JSON.stringify(texts), /plex\.tv\/link|Sign out/);
+
+  const server = all.find((item) => item.name === 'plex-server');
+  assert.deepEqual(
+    server.children.map((option) => option.textContent),
+    ['Living room', 'Friend · Shared with you'],
+  );
+  server.value = '"b2"';
+  server.listeners.change();
+  const opens = all.find((item) => item.name === 'plex-action');
+  opens.value = '"open"';
+  opens.listeners.change();
+  await context.queue;
+  assert.deepEqual(plain(calls.map((call) => call.change)), [
+    { action: 'plex_server', id: 'b2' },
+    { action: 'plex_opens', opens: 'open' },
+  ]);
+});
+
+test('PlxNative servers load through the TV once and the section waits for a row on Home', async () => {
+  const { context, calls } = plexHarness(null);
+  assert.equal(vm.runInContext('plexSection()', context).length, 0);
+
+  context.state.plex = { ...signedIn, server: null, servers: { state: 'unknown' } };
+  vm.runInContext('plexSection()', context);
+  vm.runInContext('plexSection()', context);
+  await context.queue;
+  assert.deepEqual(plain(calls), [{ route: 'api/widgets', change: { action: 'plex_servers' } }]);
+  assert.equal(vm.runInContext('plexBusy()', context), false);
+  context.state.plex.servers = { state: 'loading' };
+  assert.equal(vm.runInContext('plexBusy()', context), true);
+
+  // An expired sign-in shows the TV's notice and no server choice.
+  context.state.plex = { ...signedIn, expired: true };
+  const texts = nodes(vm.runInContext('plexSection()', context))
+    .map((item) => item.textContent)
+    .filter(Boolean);
+  assert.ok(texts.includes('Plex sign-in expired'));
+  assert.ok(!texts.includes('Server'));
+});

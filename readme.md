@@ -393,8 +393,9 @@ and power off. Turning off whole-TV control or web access cancels the timer.
 The page looks like Luma and covers **General**, **Control Center** (web access, whole-TV control
 and Guest Wi-Fi sharing), **Apps** (favorites, their order, hidden apps),
 **Inputs** (name, visibility, icon), **Background** (including adding and deleting your own
-photos), **Widgets** (the Home grid, greeting, date, weather and market widgets, shortcut tiles)
-and **System** (updates, refresh, icon cache, text rendering and TV input).
+photos), **Widgets** (the Home grid, greeting, date, weather and market widgets, PlxNative row
+size, server and OK action, shortcut tiles) and **System** (updates, refresh, icon cache, text
+rendering and TV input). Signing in to Plex and out stays on the TV.
 Widgets and favorites move by dragging, and removing a photo or favorite can be undone for
 a few seconds. Saved webhook URLs stay on the TV. Leave the address blank when editing a
 shortcut to keep its existing URL.

@@ -8700,5 +8700,24 @@
     "ca": "Instal·la {app} des de Homebrew per obrir-ho.",
     "hu": "A megnyitáshoz telepítsd a(z) {app} alkalmazást a Homebrew-ból.",
     "bg": "Инсталирайте {app} от Homebrew, за да отворите това."
+  },
+  "webPlexSignInOnTv": {
+    "en": "Sign in to Plex or sign out on the TV, in Settings › Widgets.",
+    "de": "An- und Abmeldung bei Plex erfolgen am Fernseher unter Einstellungen › Widgets.",
+    "es": "Inicia o cierra la sesión de Plex en el televisor, en Ajustes › Widgets.",
+    "zh": "请在电视的“设置 › 小组件”中登录或退出 Plex。",
+    "zh-tw": "請在電視的「設定 › 小工具」中登入或登出 Plex。",
+    "pt": "Inicie ou termine a sessão no Plex na TV, em Ajustes › Widgets.",
+    "it": "Accedi a Plex o esci dalla TV, in Impostazioni › Widget.",
+    "ru": "Вход в Plex и выход выполняются на телевизоре: Настройки › Виджеты.",
+    "pl": "Zaloguj się do Plex lub wyloguj na telewizorze, w Ustawienia › Widżety.",
+    "fr": "Connectez-vous à Plex ou déconnectez-vous sur le téléviseur, dans Paramètres › Widgets.",
+    "vi": "Đăng nhập hoặc đăng xuất Plex trên TV, trong Cài đặt › Tiện ích.",
+    "nl": "Log in bij Plex of uit op de tv, via Instellingen › Widgets.",
+    "sv": "Logga in på Plex eller logga ut på tv:n, under Inställningar › Widgetar.",
+    "cs": "Přihlášení k Plexu a odhlášení proveďte na televizoru v Nastavení › Widgety.",
+    "ca": "Inicia o tanca la sessió a Plex des del televisor, a Configuració › Ginys.",
+    "hu": "A Plexbe a tévén lehet be- és kijelentkezni: Beállítások › Widgetek.",
+    "bg": "Влизането в Plex и излизането стават от телевизора: Настройки › Уиджети."
   }
 }

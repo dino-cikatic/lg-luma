@@ -1627,6 +1627,7 @@ fn run() -> Result<(), String> {
                 },
                 widgets: web_settings::WebWidget::all(&state.preferences),
                 tv_remote: state.tv_remote,
+                plex: web_settings::WebPlex::of(&state.preferences, &state.plex),
             },
         );
         if let Some((at, owner)) = &sleep_at {

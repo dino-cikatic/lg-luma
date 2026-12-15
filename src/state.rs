@@ -1409,6 +1409,7 @@ impl State {
                 Some(
                     Overlay::WebAccessPair
                         | Overlay::GuestWifi { .. }
+                        | Overlay::PlexSignIn
                         | Overlay::TileEditor
                         | Overlay::WallpaperUpload
                         | Overlay::Delete { .. }
@@ -1454,6 +1455,7 @@ impl State {
                 | Target::WebAccessPair
                 | Target::WebAccessDevice(_)
                 | Target::WebAccessRevokeAll
+                | Target::PlexAccount
                 | Target::Option(2)
                 | Target::ConfirmDelete
         )
@@ -3233,8 +3235,12 @@ impl State {
             | WidgetChange::Add { widget, .. }
             | WidgetChange::Remove { widget }
             | WidgetChange::Weather { widget, .. }
-            | WidgetChange::Market { widget, .. } => Some(*widget),
-            WidgetChange::Reset => None,
+            | WidgetChange::Market { widget, .. }
+            | WidgetChange::PlexSize { widget, .. } => Some(*widget),
+            WidgetChange::Reset
+            | WidgetChange::PlexOpens { .. }
+            | WidgetChange::PlexServers
+            | WidgetChange::PlexServer { .. } => None,
         };
         let changed = match change {
             WidgetChange::Move {
@@ -3332,6 +3338,41 @@ impl State {
                 config.symbol = symbol;
                 config.currency = currency;
                 changed
+            }
+            WidgetChange::PlexSize { widget, wide } => {
+                let Some(list) = crate::plex::List::of(widget) else {
+                    return vec![];
+                };
+                // Moved, or kept at its size when no position fits, as the popup's Size does.
+                self.preferences.has_widget(widget)
+                    && crate::plex::placement(&self.preferences, list).wide != wide
+                    && self.preferences.toggle_plex_widget_size(widget)
+            }
+            WidgetChange::PlexOpens { opens } => {
+                if self.preferences.plex.action == opens {
+                    return vec![];
+                }
+                self.preferences.plex.action = opens;
+                self.dirty = true;
+                return vec![Effect::Save];
+            }
+            // Account and server changes live in the PlxNative account file, not preferences.
+            WidgetChange::PlexServers => {
+                if self.plex.account.signed_in()
+                    && !matches!(self.plex.servers, crate::plex::Servers::Loading)
+                {
+                    self.plex.request(crate::plex::Command::LoadServers);
+                }
+                return vec![];
+            }
+            WidgetChange::PlexServer { id } => {
+                if let crate::plex::Servers::Loaded(servers) = &self.plex.servers
+                    && self.plex.connecting.is_none()
+                    && let Some(index) = servers.iter().position(|server| server.id == id)
+                {
+                    self.plex.request(crate::plex::Command::ChooseServer(index));
+                }
+                return vec![];
             }
         };
         if !changed {

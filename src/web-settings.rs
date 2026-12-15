@@ -158,6 +158,76 @@ pub struct Catalog {
     pub system: SystemStatus,
     pub widgets: Vec<WebWidget>,
     pub tv_remote: crate::tv_remote::Status,
+    /// Listed only while a PlxNative row is on Home: nothing is read before that.
+    pub plex: Option<WebPlex>,
+}
+
+/// The PlxNative account as Settings › Widgets › Configure shows it. Signing in and out stays
+/// on the TV: the link code works like a pairing code, and no token ever leaves the launcher.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct WebPlex {
+    pub signed_in: bool,
+    /// The sign-in is no longer valid; the owner signs in again on the TV.
+    pub expired: bool,
+    pub name: String,
+    /// The chosen server's machine identifier and name.
+    pub server: Option<WebPlexServer>,
+    pub servers: WebPlexServers,
+    /// The server a connection is being looked for, after it was chosen.
+    pub connecting: Option<String>,
+    pub action: crate::plex::Action,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct WebPlexServer {
+    pub id: String,
+    pub name: String,
+    pub owned: bool,
+}
+
+/// The account's servers: not asked for yet, being loaded through the TV, loaded or failed.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+#[serde(tag = "state", content = "list", rename_all = "snake_case")]
+pub enum WebPlexServers {
+    #[default]
+    Unknown,
+    Loading,
+    Loaded(Vec<WebPlexServer>),
+    Failed,
+}
+
+impl WebPlex {
+    pub fn of(preferences: &Preferences, plex: &crate::plex::Plex) -> Option<Self> {
+        if crate::plex::enabled_lists(preferences).is_empty() || !plex.loaded() {
+            return None;
+        }
+        let account = &plex.account;
+        let server = |server: &crate::plex::ServerChoice| WebPlexServer {
+            id: server.id.clone(),
+            name: server.name.clone(),
+            owned: server.owned,
+        };
+        Some(Self {
+            signed_in: account.signed_in(),
+            expired: plex.status == crate::plex::Status::Expired,
+            name: account.name.clone(),
+            server: account.server.as_ref().map(|chosen| WebPlexServer {
+                id: chosen.id.clone(),
+                name: chosen.name.clone(),
+                owned: true,
+            }),
+            servers: match &plex.servers {
+                crate::plex::Servers::Unknown => WebPlexServers::Unknown,
+                crate::plex::Servers::Loading => WebPlexServers::Loading,
+                crate::plex::Servers::Loaded(list) => {
+                    WebPlexServers::Loaded(list.iter().map(server).collect())
+                }
+                crate::plex::Servers::Failed => WebPlexServers::Failed,
+            },
+            connecting: plex.connecting.clone(),
+            action: preferences.plex.action,
+        })
+    }
 }
 
 /// A Home widget on the 6×4 grid, or off it. Extra weather, crypto and stocks widgets are listed
@@ -175,6 +245,13 @@ pub struct WebWidget {
     /// A weather widget's own settings; for the first one they are also plain settings.
     pub weather: Option<WebWeather>,
     pub market: Option<WebMarket>,
+    pub plex: Option<WebPlexRow>,
+}
+
+/// A PlxNative row: half width (3 × 2) or the whole width (6 × 2).
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct WebPlexRow {
+    pub wide: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -246,6 +323,9 @@ impl WebWidget {
                     currency: config.currency.clone(),
                 }
             });
+        let plex = crate::plex::List::of(widget).map(|list| WebPlexRow {
+            wide: crate::plex::placement(preferences, list).wide,
+        });
         Self {
             widget,
             number,
@@ -256,6 +336,7 @@ impl WebWidget {
             height,
             weather,
             market,
+            plex,
         }
     }
 }
@@ -293,6 +374,21 @@ pub enum WidgetChange {
         widget: HomeWidget,
         symbol: String,
         currency: String,
+    },
+    /// A PlxNative row on Home at half width or the whole width, as the widget popup's Size.
+    PlexSize {
+        widget: HomeWidget,
+        wide: bool,
+    },
+    /// What OK does on a PlxNative poster; both rows share it.
+    PlexOpens {
+        opens: crate::plex::Action,
+    },
+    /// Asks plex.tv, through the TV, for the account's servers.
+    PlexServers,
+    /// The server both rows use, by its machine identifier from the loaded list.
+    PlexServer {
+        id: String,
     },
 }
 
@@ -514,6 +610,24 @@ const LABELS: &[(&str, &str)] = &[
     ("marketSymbol", "marketSymbol"),
     ("currency", "marketCurrency"),
     ("invalidMarketSymbol", "invalidMarketSymbol"),
+    ("continueWatching", "continueWatching"),
+    ("recentlyAdded", "recentlyAdded"),
+    ("plexSignedIn", "plexSignedIn"),
+    ("plexSignedInAs", "plexSignedInAs"),
+    ("plexSignInExpired", "plexSignInExpired"),
+    ("plexSignInOnTv", "webPlexSignInOnTv"),
+    ("plexServer", "plexServer"),
+    ("plexShared", "plexShared"),
+    ("plexConnecting", "plexConnecting"),
+    ("plexNoServers", "plexNoServers"),
+    ("plexServersFailed", "plexServersFailed"),
+    ("plexLoadingServers", "plexLoadingServers"),
+    ("plexOkAction", "plexOkAction"),
+    ("plexActionPlayHelp", "plexActionPlayHelp"),
+    ("plexActionOpenHelp", "plexActionOpenHelp"),
+    ("plexInfoApp", "plexInfoApp"),
+    ("notSet", "notSet"),
+    ("retry", "retry"),
 ];
 
 /// The page's whole view of the TV: current values plus every label in the TV's language, so the
@@ -565,6 +679,11 @@ pub fn listing(settings: &Settings, catalog: &Catalog) -> serde_json::Value {
             .map(|item| choice(item, t(item.label_key())))
             .collect::<Vec<_>>(),
         "weather_small": [choice(false, "2 × 2"), choice(true, "1 × 1")],
+        "plex_wide": [choice(false, "3 × 2"), choice(true, "6 × 2")],
+        "plex_action": crate::plex::Action::ALL
+            .iter()
+            .map(|item| choice(item, t(item.label_key())))
+            .collect::<Vec<_>>(),
         "weather_icons": WeatherIconStyle::ALL
             .iter()
             .map(|item| choice(item, item.label()))
@@ -601,6 +720,8 @@ pub fn listing(settings: &Settings, catalog: &Catalog) -> serde_json::Value {
         "tileLimit": crate::model::TILE_LIMIT,
         "system": catalog.system,
         "widgets": catalog.widgets,
+        "plex": catalog.plex,
+        "plexApp": crate::plex::APP_NAME,
         "tvRemote": catalog.tv_remote,
         "grid": { "columns": crate::model::HOME_GRID_COLUMNS, "rows": crate::model::HOME_GRID_ROWS },
         "sheet": { "tiles": crate::view::SHEET_TILES, "columns": crate::view::SHEET_COLUMNS },

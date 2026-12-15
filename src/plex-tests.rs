@@ -824,3 +824,142 @@ fn side_by_side_rows_are_reached_from_their_side_and_joined_by_left_and_right() 
     state.direction(Direction::Up, &[]);
     assert_eq!(state.focus, Target::WeatherConfigure);
 }
+
+fn choice(id: &str, owned: bool) -> ServerChoice {
+    ServerChoice {
+        id: id.into(),
+        name: format!("Server {id}"),
+        token: "servertoken123".into(),
+        owned,
+        connections: vec![Connection {
+            uri: server().uri,
+            local: true,
+            relay: false,
+        }],
+    }
+}
+
+#[test]
+fn the_paired_page_lists_the_account_without_tokens_only_while_a_row_is_on_home() {
+    use crate::web_settings::{Catalog, Settings, WebPlex, WebWidget, listing};
+    let mut state = signed_in(3);
+    state.plex.servers = Servers::Loaded(vec![choice("machine-0001", true)]);
+    let listed = WebPlex::of(&state.preferences, &state.plex).unwrap();
+    assert!(listed.signed_in && !listed.expired);
+    assert_eq!(listed.name, "Owner");
+    assert_eq!(listed.server.as_ref().unwrap().id, server().id);
+    let page = listing(
+        &Settings::of(&state.preferences),
+        &Catalog {
+            widgets: WebWidget::all(&state.preferences),
+            plex: Some(listed),
+            ..Catalog::default()
+        },
+    )
+    .to_string();
+    for secret in [
+        TOKEN,
+        "servertoken123",
+        "luma-0123456789abcdef",
+        "192.168.1.10",
+    ] {
+        assert!(!page.contains(secret), "{secret} stays on the TV");
+    }
+    assert!(page.contains(r#""widget":"continue_watching""#));
+
+    // Nothing is listed, so nothing is read, until a row is on Home.
+    state.preferences.plex.continue_watching.enabled = false;
+    assert!(WebPlex::of(&state.preferences, &state.plex).is_none());
+    let mut fresh = State::new(Preferences::default());
+    fresh.preferences.plex.recently_added.enabled = true;
+    assert!(WebPlex::of(&fresh.preferences, &fresh.plex).is_none());
+}
+
+#[test]
+fn the_paired_page_sizes_rows_sets_ok_and_picks_a_listed_server_like_the_tv() {
+    use crate::web_settings::WidgetChange;
+    let mut state = signed_in(3);
+    let (service, jobs, _replies) = Service::detached();
+    let mut service = Some(service);
+    let wide = |widget| WidgetChange::PlexSize { widget, wide: true };
+
+    assert_eq!(
+        state.apply_web_widget(wide(HomeWidget::ContinueWatching)),
+        vec![Effect::Save]
+    );
+    assert_eq!(
+        state.preferences.widget_span(HomeWidget::ContinueWatching),
+        (6, 2)
+    );
+    assert!(
+        state
+            .apply_web_widget(wide(HomeWidget::ContinueWatching))
+            .is_empty()
+    );
+    // A row that is not on Home, or another widget, keeps its size.
+    assert!(
+        state
+            .apply_web_widget(wide(HomeWidget::RecentlyAdded))
+            .is_empty()
+    );
+    assert!(!state.preferences.plex.recently_added.wide);
+    assert!(state.apply_web_widget(wide(HomeWidget::Weather)).is_empty());
+
+    assert_eq!(
+        state.apply_web_widget(WidgetChange::PlexOpens {
+            opens: Action::Open
+        }),
+        vec![Effect::Save]
+    );
+    assert_eq!(state.preferences.plex.action, Action::Open);
+
+    // Servers load on the TV's worker; account changes never touch preferences.
+    assert!(state.apply_web_widget(WidgetChange::PlexServers).is_empty());
+    tick(&mut state, &mut service, None, false, now());
+    assert!(matches!(jobs.try_recv(), Ok(Job::Servers { .. })));
+    state.plex.servers = Servers::Loaded(vec![
+        choice("machine-0001", true),
+        choice("machine-0002", false),
+    ]);
+    assert!(
+        state
+            .apply_web_widget(WidgetChange::PlexServer {
+                id: "machine-9999".into()
+            })
+            .is_empty()
+    );
+    assert!(
+        state
+            .apply_web_widget(WidgetChange::PlexServer {
+                id: "machine-0002".into()
+            })
+            .is_empty()
+    );
+    tick(&mut state, &mut service, None, false, now());
+    let Ok(Job::Connect { server, .. }) = jobs.try_recv() else {
+        panic!("expected a connection to the chosen server");
+    };
+    assert_eq!(server.id, "machine-0002");
+    assert!(jobs.try_recv().is_err(), "an unknown id asks for nothing");
+    assert_eq!(state.plex.connecting.as_deref(), Some("machine-0002"));
+}
+
+#[test]
+fn a_paired_page_can_neither_start_nor_watch_the_sign_in_nor_sign_out() {
+    let mut state = signed_in(0);
+    state.page = Page::Settings;
+    state.subpage = Some(Subpage::Plex(HomeWidget::ContinueWatching));
+    state.focus = Target::PlexAccount;
+    assert!(state.web_key("ok", &[]).is_empty());
+    assert!(state.plex.pending.is_empty(), "no sign-out from the page");
+    assert!(state.plex.account.signed_in());
+
+    state.plex.account = Account::default();
+    assert!(state.web_key("ok", &[]).is_empty());
+    assert!(state.overlay.is_none() && state.plex.pending.is_empty());
+
+    // The TV's own sign-in dialog, with its link code, is hidden from live previews.
+    state.activate();
+    assert!(matches!(state.overlay, Some(Overlay::PlexSignIn)));
+    assert!(state.web_private());
+}

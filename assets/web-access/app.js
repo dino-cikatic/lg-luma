@@ -777,7 +777,7 @@ let tvInputAsked = false;
 // Follow system tasks and Control Center switches changed on the TV or another device.
 setInterval(() => {
   if (!state || document.visibilityState !== 'visible') return;
-  if (tab === 'system' || tab === 'controlCenter') {
+  if (tab === 'system' || tab === 'controlCenter' || (tab === 'widgets' && plexBusy())) {
     call('api/settings')
       .then((result) => {
         if (state) apply(result);
@@ -1614,7 +1614,14 @@ function widgetKind(widget) {
 function widgetName(entry) {
   const l = state.labels;
   const kind = widgetKind(entry.widget);
-  const name = { greeting: l.greeting, crypto: l.crypto, stocks: l.stocks }[kind] ?? l.weather;
+  const name =
+    {
+      greeting: l.greeting,
+      crypto: l.crypto,
+      stocks: l.stocks,
+      continue_watching: l.continueWatching,
+      recently_added: l.recentlyAdded,
+    }[kind] ?? l.weather;
   // A not yet created next widget does not count; it only shows as "Add: Weather 2".
   const more = state.widgets.some(
     (other) =>
@@ -1709,13 +1716,120 @@ function marketRows(entry) {
   ];
 }
 
-// Below the grid: every crypto and stocks widget, and weather widgets after the first.
+// Below the grid: every crypto and stocks widget, weather widgets after the first and the
+// PlxNative rows on Home.
 function widgetCards() {
   return state.widgets
-    .filter((entry) => (entry.weather && entry.number > 1) || entry.market)
-    .map((entry) =>
-      group(widgetName(entry), ...(entry.weather ? weatherRows(entry) : marketRows(entry))),
+    .filter(
+      (entry) =>
+        (entry.weather && entry.number > 1) || entry.market || (entry.plex && entry.present),
+    )
+    .map((entry) => {
+      if (entry.plex) return group(widgetName(entry), plexSizeRow(entry));
+      return group(widgetName(entry), ...(entry.weather ? weatherRows(entry) : marketRows(entry)));
+    });
+}
+
+// A PlxNative row at half width (3 × 2) or the whole width, as the TV's widget popup.
+function plexSizeRow(entry) {
+  return choiceControl(
+    state.labels.widgetSize,
+    `size-${widgetKey(entry.widget)}`,
+    state.choices.plex_wide,
+    entry.plex.wide,
+    (wide) => changeWidgets({ action: 'plex_size', widget: entry.widget, wide }),
+  );
+}
+
+let plexServersAsked = false;
+
+// Loads the account's servers through the TV, once per sign-in or when asked again.
+function askPlexServers() {
+  plexServersAsked = true;
+  queue = queue.then(async () => {
+    try {
+      apply(await call('api/widgets', { action: 'plex_servers' }));
+    } catch (error) {
+      if (error instanceof PairingNeeded) return startPairing(error.message);
+      message(error.message, true);
+    }
+  });
+}
+
+function plexServerRows(plex) {
+  const l = state.labels;
+  const servers = plex.servers;
+  if (servers.state === 'unknown' && !plexServersAsked) askPlexServers();
+  if (servers.state === 'loaded' && servers.list.length) {
+    const choices = servers.list.map((server) => ({
+      value: server.id,
+      label: server.owned ? server.name : `${server.name} · ${l.plexShared}`,
+    }));
+    // The chosen server can be missing from a fresh list; it stays shown until another is picked.
+    if (!choices.some((choice) => choice.value === plex.server?.id)) {
+      choices.unshift({ value: plex.server?.id ?? '', label: plex.server?.name ?? l.notSet });
+    }
+    const rows = [
+      choiceControl(l.plexServer, 'plex-server', choices, plex.server?.id ?? '', (id) => {
+        if (id) changeWidgets({ action: 'plex_server', id });
+      }),
+    ];
+    if (plex.connecting) rows.push(create('p', 'hint', l.plexConnecting));
+    return rows;
+  }
+  const row = create('div', 'row stacked');
+  row.append(title(l.plexServer), create('span', 'muted', plex.server?.name ?? l.notSet));
+  const note = {
+    loading: l.plexLoadingServers,
+    failed: l.plexServersFailed,
+    loaded: l.plexNoServers,
+  }[servers.state];
+  if (note) row.append(create('span', 'muted', note));
+  if (servers.state === 'failed') {
+    const retry = create('button', 'pill-button', l.retry);
+    retry.type = 'button';
+    retry.addEventListener('click', askPlexServers);
+    row.append(retry);
+  }
+  return [row];
+}
+
+// The account, server and OK action both PlxNative rows share. Listed only while one is on
+// Home. Signing in and out stays on the TV, like pairing: the link code is never shown here.
+function plexSection() {
+  const plex = state.plex;
+  if (!plex) return [];
+  const l = state.labels;
+  if (!plex.signed_in) plexServersAsked = false;
+  const account = create('div', 'row stacked');
+  if (plex.signed_in && !plex.expired) {
+    account.append(
+      title(plex.name ? l.plexSignedInAs.replace('{name}', plex.name) : l.plexSignedIn),
     );
+  }
+  account.append(create('span', 'muted', plex.expired ? l.plexSignInExpired : l.plexSignInOnTv));
+  return [
+    group(
+      state.plexApp,
+      account,
+      ...(plex.signed_in && !plex.expired ? plexServerRows(plex) : []),
+      choiceControl(
+        l.plexOkAction,
+        'plex-action',
+        state.choices.plex_action,
+        plex.action,
+        (opens) => changeWidgets({ action: 'plex_opens', opens }),
+      ),
+      create('p', 'hint', plex.action === 'open' ? l.plexActionOpenHelp : l.plexActionPlayHelp),
+      create('p', 'hint', l.plexInfoApp.replace('{app}', state.plexApp)),
+    ),
+  ];
+}
+
+// While servers load or one is being connected, follow the TV until it is done.
+function plexBusy() {
+  const plex = state?.plex;
+  return Boolean(plex && (plex.servers.state === 'loading' || plex.connecting));
 }
 
 function changeWidgets(change) {
@@ -1948,6 +2062,7 @@ function sections() {
           : []),
       ),
       ...widgetCards(),
+      ...plexSection(),
       group(l.shortcuts, ...tileRows()),
     ],
     system: systemSection,

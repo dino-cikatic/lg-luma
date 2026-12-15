@@ -283,6 +283,18 @@ refusal. Script steps `await-plex` (Home lists and posters) and `await-plex-sign
 the worker. Hardware behavior (TLS to plex.direct on older TVs, warm launches of PlxNative)
 still needs verification on a TV.
 
+The paired web UI lists both rows in its Widgets grid under their own names, with the same
+add, move, remove and Reset rules. A row on Home gets a Size choice (3 × 2 or 6 × 2, applied
+through `toggle_plex_widget_size`, so it relocates or keeps its size as on the TV). While a row is
+on Home, a PlxNative group shows the account (`Signed in as …` or the expired notice), the server
+and OK opens. The server list is loaded through the TV's worker (`plex_servers`) and a server is
+chosen by its machine identifier from that list (`plex_server`); both stay in the account file.
+Signing in and out is a TV-only exception, like pairing: the page never shows the link code,
+offers no sign-in or sign-out action, and live previews and remote keys are refused while the
+sign-in dialog is open or the account row is focused. Listings carry no token, client identifier
+or server address. Nothing about PlxNative is listed, and so nothing is read, until a row is on
+Home.
+
 `greeting_name` is a locally saved, trimmed, control-free name limited to 40 characters.
 Greeting settings reuse the native/desktop keyboard paths and commit typed replacements on
 Done, Back, keyboard dismissal or a system Home return. An empty edit preserves the old name;

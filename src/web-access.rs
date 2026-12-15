@@ -351,6 +351,9 @@ impl Service {
         if shared.catalog.widgets != catalog.widgets {
             shared.catalog.widgets = catalog.widgets.clone();
         }
+        if shared.catalog.plex != catalog.plex {
+            shared.catalog.plex = catalog.plex.clone();
+        }
         // A change from the phone stays authoritative until the launcher has applied it.
         if shared.revision == shared.acknowledged && shared.settings != *settings {
             shared.settings = settings.clone();
@@ -1536,7 +1539,7 @@ fn change_widgets(
             drop(shared);
             return unpaired(stream, context);
         }
-        shared.catalog.widgets.clone()
+        (shared.catalog.widgets.clone(), shared.catalog.plex.clone())
     };
     let Ok(change) = serde_json::from_slice::<WidgetChange>(body) else {
         return refuse(
@@ -1559,7 +1562,10 @@ fn change_widgets(
     context.send(Event::Widgets(change))?;
     // A refused placement leaves the layout as it was; wait only briefly for that case.
     let deadline = Instant::now() + Duration::from_millis(600);
-    while Instant::now() < deadline && context.shared.lock().unwrap().catalog.widgets == before {
+    while Instant::now() < deadline && {
+        let shared = context.shared.lock().unwrap();
+        (&shared.catalog.widgets, &shared.catalog.plex) == (&before.0, &before.1)
+    } {
         thread::sleep(Duration::from_millis(30));
     }
     reply_listing(stream, context, request, serde_json::json!({}))
